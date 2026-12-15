@@ -57,11 +57,7 @@ button{font:inherit;color:inherit}
 .top{display:flex;align-items:center;gap:14px}
 .top h1{font-size:1.75rem}
 .date{color:var(--ink2);font-weight:700}
-.gear{position:relative;overflow:hidden;margin-left:auto;min-height:48px;padding:0 16px 0 12px;border-radius:999px;border:3px solid var(--line);background:var(--card);color:var(--ink);box-shadow:var(--sh);display:inline-flex;align-items:center;gap:6px;font-weight:900;font-size:.95rem;cursor:pointer;flex:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
-.gear>span{position:relative;display:inline-flex;align-items:center}
-.gear svg{width:22px;height:22px}
-.gear::before{content:"";position:absolute;inset:0;background:var(--warn);transform:scaleX(0);transform-origin:left}
-.gear.holding::before{transform:scaleX(1);transition:transform .9s linear}
+.sec{font-size:1.3rem;margin-bottom:12px}
 .mascot{display:block;animation:bob 2.6s ease-in-out infinite}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 
@@ -208,6 +204,7 @@ var ICON={
 var GEAR='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.500"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100"/></svg>';
 
 var SLOTS=[
+  {id:'start',name:'開始寫作業',desc:function(){return '孩子在入口選好科目、開始計時時播放'},say:function(){return '開始寫作業囉，加油'}},
   {id:'rest',name:'休息提醒',desc:function(){return '寫滿 '+DB.settings.workMin+' 分鐘時播放，告訴孩子可以休息 '+DB.settings.restMin+' 分鐘'},say:function(){return '寫了一陣子了，可以休息 '+DB.settings.restMin+' 分鐘囉'}},
   {id:'back',name:'回來提醒',desc:function(){return '休息 '+DB.settings.restMin+' 分鐘結束時播放，叫孩子回來寫作業'},say:function(){return '休息時間到了，回來繼續寫作業吧'}},
   {id:'done',name:'恭喜完成一項作業',desc:function(){return '孩子在計時頁按「完成」時播放'},say:function(){return '太棒了，你完成一項作業了'}},
@@ -228,9 +225,7 @@ function styleVars(id){return '--sub:var(--'+id+');--sub-s:var(--'+id+'-s)'}
 /* ---------- data ---------- */
 var DB=load();
 var t=null;            // active timer
-var view='home', ptab='check', celeb=null, notice='', resetArmed=false, importMsg='';
-var gearHint=false, gearT=null;
-var clips={};          // slot -> {blob,name}
+var view='home', ptab='check', celeb=null, notice='', resetArmed=false, importMsg='';var clips={};          // slot -> {blob,name}
 var audioStore=true;
 var canRecord=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
 var micBlocked=false;
@@ -423,8 +418,7 @@ function homeView(){
   var now=new Date();
   var h='<header class="top">'+mascot(closed?'cheer':'happy',72)+
     '<div><h1>作業小幫手</h1><div class="date">'+(now.getMonth()+1)+'月'+now.getDate()+'日　星期'+WEEK[now.getDay()]+'</div></div>'+
-    '<button class="gear" data-act="gear" aria-label="家長區（按住約 1 秒進入）"><span>'+GEAR+'</span><span>家長區</span></button></header>';
-  if(gearHint)h+='<p class="note" role="status" style="margin-top:12px">按住右上角的「家長區」約 1 秒，就會打開。</p>';
+    '</header>';
   var dots='<div class="dots" role="img" aria-label="今天完成 '+doneN+' 項，共 '+SUBJECTS.length+' 項">';
   for(var i=0;i<SUBJECTS.length;i++)dots+='<span class="dot'+(i<doneN?' on':'')+'"></span>';
   dots+='<span class="txt">'+doneN+' / '+SUBJECTS.length+'</span></div>';
@@ -452,6 +446,8 @@ function homeView(){
   }else if(all&&!t){
     h+='<div class="alldone"><button class="btn good wide" data-act="alldone" style="min-height:76px;font-size:1.6rem">全部完成！</button></div>';
   }
+  h+='<section aria-label="圈圈紀錄" style="margin-top:28px"><h2 class="sec">圈圈紀錄</h2>'+historyTab()+'</section>';
+  h+='<div class="center" style="margin-top:22px"><button class="linkbtn" data-act="parent">家長區（檢查作業、錄音、設定）</button></div>';
   if(!storageOk)h+='<div class="warnbar">這個瀏覽器無法保存紀錄，關掉頁面後資料會消失。</div>';
   return h;
 }
@@ -496,9 +492,9 @@ function celebView(){
 function parentView(){
   var h='<div class="ph"><h1>家長區</h1><button class="btn small soft" data-act="home">回首頁</button></div>'+
     '<div class="tabs" role="tablist">'+
-    [['check','檢查作業'],['history','紀錄'],['settings','設定']].map(function(x){return '<button role="tab" data-act="tab" data-id="'+x[0]+'" aria-selected="'+(ptab===x[0])+'">'+x[1]+'</button>'}).join('')+'</div>';
+    [['check','檢查作業'],['settings','設定']].map(function(x){return '<button role="tab" data-act="tab" data-id="'+x[0]+'" aria-selected="'+(ptab===x[0])+'">'+x[1]+'</button>'}).join('')+'</div>';
   if(notice)h+='<div class="note" role="status">'+esc(notice)+'</div>';
-  if(ptab==='check')h+=checkTab();else if(ptab==='history')h+=historyTab();else h+=settingsTab();
+  if(ptab==='settings')h+=settingsTab();else h+=checkTab();
   return h;
 }
 
@@ -547,7 +543,7 @@ function historyTab(){
     h+='<div class="tile" style="'+styleVars(s.id)+'"><b>'+s.name+'</b><span class="v">'+human(o.sec)+'</span><span class="s">'+o.c+' 個圈圈　平均 '+human(avg)+'</span></div>';
   });
   h+='</div></div><div class="days" style="margin-top:16px">';
-  keys.forEach(function(k){
+  keys.slice(0,30).forEach(function(k){
     var p=k.split('-'),dt=new Date(+p[0],+p[1]-1,+p[2]),d=DB.days[k],c=0;
     SUBJECTS.forEach(function(s){if(d.subj[s.id].mark==='full')c++});
     h+='<div class="day"><h3><span>'+(+p[1])+'/'+(+p[2])+'（'+WEEK[dt.getDay()]+'）</span><span>'+c+' 個圈圈</span></h3><div class="cs">';
@@ -557,6 +553,7 @@ function historyTab(){
     });
     h+='</div></div>';
   });
+  if(keys.length>30)h+='<p class="empty">只顯示最近 30 天，上面的累計包含全部。</p>';
   return h+'</div>';
 }
 
@@ -673,6 +670,7 @@ function startSubject(id){
   unlockAudio();
   t={subject:id,acc:0,blk:0,running:true,last:Date.now(),phase:'work',restEnd:0};
   persist();lockWake();view='timer';render();
+  playSlot('start');
 }
 function leaveTimer(){
   if(!t)return;
@@ -689,21 +687,9 @@ function finishTimer(){
 }
 
 /* ---------- events ---------- */
-var holdT=null;
-function cancelHold(){
-  if(holdT){clearTimeout(holdT);holdT=null}
-  var g=document.querySelector('.gear.holding');if(g)g.classList.remove('holding');
-}
 function openParent(tab){
-  cancelHold();ptab=tab||'check';notice='';resetArmed=false;importMsg='';view='parent';render();
+  ptab=tab||'check';notice='';resetArmed=false;importMsg='';view='parent';render();
 }
-app.addEventListener('pointerdown',function(e){
-  var g=e.target.closest('.gear');if(!g)return;
-  g.classList.add('holding');
-  holdT=setTimeout(function(){holdT=null;openParent('check')},900);
-});
-['pointerup','pointerleave','pointercancel'].forEach(function(ev){app.addEventListener(ev,cancelHold,true)});
-app.addEventListener('contextmenu',function(e){if(e.target.closest('.gear'))e.preventDefault()});
 
 app.addEventListener('click',function(e){
   var b=e.target.closest('[data-act]');if(!b||b.disabled)return;
@@ -712,13 +698,7 @@ app.addEventListener('click',function(e){
   switch(act){
     case 'recstart': startRec(id);break;
     case 'recstop': stopRec();break;
-    case 'gear':
-      if(e.detail===0){openParent('check')}   // keyboard users open it directly
-      else{   // a quick tap only shows how to open it
-        gearHint=true;render(true);clearTimeout(gearT);
-        gearT=setTimeout(function(){gearHint=false;if(view==='home')render(true)},4000);
-      }
-      break;
+    case 'parent': openParent('check');break;
     case 'start': startSubject(id);break;
     case 'back-timer': view='timer';render();break;
     case 'pause': if(t){t.running=false;persist();render(true)}break;
