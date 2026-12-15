@@ -227,6 +227,7 @@ var DB=load();
 var t=null;            // active timer
 var view='home', ptab='check', celeb=null, notice='', resetArmed=false, importMsg='';var clips={};          // slot -> {blob,name}
 var audioStore=true;
+var remote={};         // slot -> {blob,name} shared recordings from the audio/ folder next to this page
 var canRecord=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
 var micBlocked=false;
 var R={slot:null,mr:null,chunks:[],t0:0,tm:null,cap:null,cancel:false};   // recorder state
@@ -336,7 +337,7 @@ function playViaElement(blob,fallback){
 }
 function playSlot(id){
   stopSound();
-  var c=clips[id],my=playId;
+  var c=clipFor(id),my=playId;
   var fb=function(){if(DB.settings.speak)speakSlot(id)};
   if(!(c&&c.blob)){fb();return}
   ensureAudio();
@@ -374,6 +375,40 @@ function loadClips(){
     clipOp('readonly',s.id).then(function(v){
       if(v&&v.blob){clips[s.id]=v;if(view==='parent'&&ptab==='settings')render(true)}
     }).catch(function(){audioStore=false});
+  });
+}
+
+/* ---------- shared recordings: audio/<slot>.<ext> next to this page ---------- */
+var EXTS=['m4a','mp3','webm','wav','ogg'];
+var MIME={m4a:'audio/mp4',mp3:'audio/mpeg',webm:'audio/webm',wav:'audio/wav',ogg:'audio/ogg'};
+function clipFor(id){return clips[id]||remote[id]||null}   // this device's own take wins over the shared one
+function fetchRemote(id){
+  var i=0;
+  function next(){
+    if(i>=EXTS.length)return Promise.resolve(null);
+    var ext=EXTS[i++],url='audio/'+id+'.'+ext;
+    return fetch(url,{cache:'no-cache'}).then(function(r){
+      if(!r.ok)return next();
+      if((r.headers.get('content-type')||'').indexOf('text/html')===0)return next();
+      return r.blob().then(function(b){
+        return b.size>500?{blob:new Blob([b],{type:MIME[ext]}),name:url}:next();
+      });
+    }).catch(function(){return next()});
+  }
+  return next();
+}
+function loadRemote(){
+  SLOTS.forEach(function(s){
+    // last downloaded copy first, so it still works offline
+    clipOp('readonly','r:'+s.id).then(function(v){
+      if(v&&v.blob&&!remote[s.id]){remote[s.id]=v;if(view==='parent'&&ptab==='settings')render(true)}
+    }).catch(function(){});
+    fetchRemote(s.id).then(function(c){
+      if(!c)return;
+      remote[s.id]=c;
+      clipOp('readwrite','r:'+s.id,c).catch(function(){});
+      if(view==='parent'&&ptab==='settings')render(true);
+    });
   });
 }
 
@@ -572,17 +607,18 @@ function settingsTab(){
   var intro=(canRecord&&!micBlocked)
     ?'按「● 錄音」直接用麥克風錄，最長 60 秒，第一次會詢問麥克風權限。也可以用「選檔案」加入手機錄好的音檔。錄音只存在這台裝置。'
     :'這裡無法直接錄音。請用手機錄好，再按「選檔案」加入；手機上按「用手機錄音」通常會直接開啟錄音程式。錄音只存在這台裝置。';
-  h+='<div class="panel"><h2>錄音提醒</h2><p class="sm">'+intro+'</p>';
+  h+='<div class="panel"><h2>錄音提醒</h2><p class="sm">'+intro+'</p>'+
+    '<p class="sm">想讓每台裝置聽到一樣的聲音：按「下載」存成檔案，放進網站旁邊的 audio 資料夾，檔名固定為 start、rest、back、done、all（副檔名 m4a、mp3、webm、wav、ogg 都可以）。重新整理後每台裝置都會使用。這台裝置自己錄的聲音優先。</p>';
   if(!audioStore)h+='<p class="note">這個瀏覽器無法保存錄音，關掉頁面後需要重新加入。</p>';
   SLOTS.forEach(function(s){
     var c=clips[s.id];
     h+='<div class="rec"><b>'+s.name+'</b><span class="sm">'+esc(s.desc())+'</span>'+
-      '<span class="stt">'+(c?'已加入：'+esc(c.name||'錄音'):(DB.settings.speak?'還沒有錄音，目前用電腦語音代替':'還沒有錄音，目前不會發出聲音'))+'</span>'+
+      '<span class="stt">'+(c?'這台裝置自己錄的：'+esc(c.name||'錄音'):(remote[s.id]?'使用共用錄音（'+esc(remote[s.id].name)+'）':(DB.settings.speak?'還沒有錄音，目前用電腦語音代替':'還沒有錄音，目前不會發出聲音')))+'</span>'+
       '<div class="bt">'+
       recBtn(s.id)+
       '<label class="btn small soft" for="f-pick-'+s.id+'">選檔案</label><input id="f-pick-'+s.id+'" type="file" accept="audio/*" data-slot="'+s.id+'">'+
       '<button class="btn small good" data-act="play" data-id="'+s.id+'">試聽</button>'+
-      (c?'<button class="btn small soft" data-act="delclip" data-id="'+s.id+'">刪除</button>':'')+
+      (c?'<button class="btn small soft" data-act="dl" data-id="'+s.id+'">下載</button><button class="btn small soft" data-act="delclip" data-id="'+s.id+'">刪除</button>':'')+
       '</div></div>';
   });
   h+='<label class="chkrow"><input id="s-speak" type="checkbox"'+(DB.settings.speak?' checked':'')+'>沒有錄音時，用電腦語音念出提醒</label></div>';
@@ -698,6 +734,7 @@ app.addEventListener('click',function(e){
   switch(act){
     case 'recstart': startRec(id);break;
     case 'recstop': stopRec();break;
+    case 'dl': downloadClip(id);break;
     case 'parent': openParent('check');break;
     case 'start': startSubject(id);break;
     case 'back-timer': view='timer';render();break;
@@ -790,6 +827,22 @@ function startRec(slot){
   });
 }
 
+function downloadClip(id){
+  var c=clips[id];if(!c||!c.blob)return;
+  var ty=(c.blob.type||'').toLowerCase(),ext='';
+  if(ty.indexOf('webm')>-1)ext='webm';
+  else if(ty.indexOf('ogg')>-1)ext='ogg';
+  else if(ty.indexOf('wav')>-1)ext='wav';
+  else if(ty.indexOf('mpeg')>-1||ty.indexOf('mp3')>-1)ext='mp3';
+  else if(ty.indexOf('mp4')>-1||ty.indexOf('aac')>-1||ty.indexOf('m4a')>-1)ext='m4a';
+  else{var m=/\.(m4a|mp3|webm|wav|ogg)$/i.exec(c.name||'');ext=m?m[1].toLowerCase():'m4a'}
+  var url=URL.createObjectURL(c.blob),a=document.createElement('a');
+  a.href=url;a.download=id+'.'+ext;
+  document.body.appendChild(a);a.click();document.body.removeChild(a);
+  setTimeout(function(){URL.revokeObjectURL(url)},4000);
+  notice='已下載 '+id+'.'+ext+'，請放進 audio 資料夾';render(true);
+}
+
 function copyBackup(){
   var ta=$('#bk');if(!ta)return;
   var done=function(ok){notice=ok?'已複製備份':'請手動選取文字複製';if(!ok){ta.focus();ta.select()}render(true)};
@@ -816,7 +869,7 @@ if(DB.timer){
   if(t.phase==='rest'&&Date.now()>=t.restEnd){t.phase='work';t.blk=0}
   view='timer';
 }
-loadClips();
+loadClips();loadRemote();
 try{if('speechSynthesis' in window)speechSynthesis.getVoices()}catch(e){}
 render();
 })();
