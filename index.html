@@ -57,9 +57,11 @@ button{font:inherit;color:inherit}
 .top{display:flex;align-items:center;gap:14px}
 .top h1{font-size:1.75rem}
 .date{color:var(--ink2);font-weight:700}
-.gear{margin-left:auto;width:48px;height:48px;border-radius:50%;border:3px solid var(--line);background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;cursor:pointer;flex:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
-.gear svg{width:24px;height:24px}
-.gear.holding{background:var(--warn)}
+.gear{position:relative;overflow:hidden;margin-left:auto;min-height:48px;padding:0 16px 0 12px;border-radius:999px;border:3px solid var(--line);background:var(--card);color:var(--ink);box-shadow:var(--sh);display:inline-flex;align-items:center;gap:6px;font-weight:900;font-size:.95rem;cursor:pointer;flex:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.gear>span{position:relative;display:inline-flex;align-items:center}
+.gear svg{width:22px;height:22px}
+.gear::before{content:"";position:absolute;inset:0;background:var(--warn);transform:scaleX(0);transform-origin:left}
+.gear.holding::before{transform:scaleX(1);transition:transform .9s linear}
 .mascot{display:block;animation:bob 2.6s ease-in-out infinite}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 
@@ -227,6 +229,7 @@ function styleVars(id){return '--sub:var(--'+id+');--sub-s:var(--'+id+'-s)'}
 var DB=load();
 var t=null;            // active timer
 var view='home', ptab='check', celeb=null, notice='', resetArmed=false, importMsg='';
+var gearHint=false, gearT=null;
 var clips={};          // slot -> {blob,name}
 var audioStore=true;
 var canRecord=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
@@ -283,6 +286,7 @@ player.preload='auto';
 var SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=';
 var unlocked=false;
 function unlockAudio(){
+  ensureAudio();
   if(unlocked)return;unlocked=true;
   try{player.muted=true;player.src=SILENT;var p=player.play();
     var back=function(){try{player.pause()}catch(e){}player.muted=false};
@@ -291,26 +295,64 @@ function unlockAudio(){
 }
 document.addEventListener('pointerdown',unlockAudio,{once:true,capture:true});
 
+/* Playback goes through an AudioContext (resumed on a tap), which keeps working
+   when a reminder fires later without a tap. The <audio> element is only a fallback. */
+var audioCtx=null,srcNode=null,playId=0;
+function ensureAudio(){
+  try{
+    if(!audioCtx){var AC=window.AudioContext||window.webkitAudioContext;if(AC)audioCtx=new AC()}
+    if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();
+  }catch(e){}
+}
+function stopSound(){
+  playId++;
+  if(srcNode){try{srcNode.stop()}catch(e){}srcNode=null}
+  try{player.pause()}catch(e){}
+  try{if('speechSynthesis' in window)speechSynthesis.cancel()}catch(e){}
+}
+function twVoice(){
+  try{
+    return speechSynthesis.getVoices().filter(function(v){return /^(zh[-_](hant[-_])?tw|cmn[-_](hant[-_])?tw)/i.test(v.lang)})
+      .sort(function(a,b){var re=/enhanced|premium|natural|增強|高音質/i;return (re.test(b.name)?1:0)-(re.test(a.name)?1:0)})[0];
+  }catch(e){}
+}
 function speak(text){
   try{
     if(!('speechSynthesis' in window))return;
-    speechSynthesis.cancel();
-    var u=new SpeechSynthesisUtterance(text);u.lang='zh-TW';u.rate=.9;
+    var u=new SpeechSynthesisUtterance(text),v=twVoice();
+    if(!v&&speechSynthesis.getVoices().length)return;   // Taiwan Mandarin voice only, no other accents
+    if(v)u.voice=v;
+    u.lang='zh-TW';u.rate=.95;u.pitch=1.1;
     speechSynthesis.speak(u);
   }catch(e){}
 }
+function speakSlot(id){for(var i=0;i<SLOTS.length;i++)if(SLOTS[i].id===id)speak(SLOTS[i].say())}
+function readBlob(b){
+  if(b.arrayBuffer)return b.arrayBuffer();
+  return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(r.result)};r.onerror=function(){rej(r.error)};r.readAsArrayBuffer(b)});
+}
+function playViaElement(blob,fallback){
+  try{
+    var url=URL.createObjectURL(blob);
+    player.onended=function(){URL.revokeObjectURL(url)};
+    player.muted=false;player.src=url;player.currentTime=0;
+    var p=player.play();if(p&&p.catch)p.catch(fallback);
+  }catch(e){fallback()}
+}
 function playSlot(id){
-  var c=clips[id];
-  if(c&&c.blob){
-    try{
-      var url=URL.createObjectURL(c.blob);
-      player.onended=function(){URL.revokeObjectURL(url)};
-      player.muted=false;player.src=url;player.currentTime=0;
-      var p=player.play();if(p&&p.catch)p.catch(function(){});
-    }catch(e){}
-  }else if(DB.settings.speak){
-    for(var i=0;i<SLOTS.length;i++)if(SLOTS[i].id===id)speak(SLOTS[i].say());
-  }
+  stopSound();
+  var c=clips[id],my=playId;
+  var fb=function(){if(DB.settings.speak)speakSlot(id)};
+  if(!(c&&c.blob)){fb();return}
+  ensureAudio();
+  if(!audioCtx){playViaElement(c.blob,fb);return}
+  readBlob(c.blob).then(function(ab){
+    return new Promise(function(res,rej){audioCtx.decodeAudioData(ab,res,rej)});
+  }).then(function(buf){
+    if(my!==playId)return;
+    srcNode=audioCtx.createBufferSource();srcNode.buffer=buf;
+    srcNode.connect(audioCtx.destination);srcNode.start();
+  }).catch(function(){if(my===playId)playViaElement(c.blob,fb)});
 }
 
 function idb(){
@@ -381,7 +423,8 @@ function homeView(){
   var now=new Date();
   var h='<header class="top">'+mascot(closed?'cheer':'happy',72)+
     '<div><h1>作業小幫手</h1><div class="date">'+(now.getMonth()+1)+'月'+now.getDate()+'日　星期'+WEEK[now.getDay()]+'</div></div>'+
-    '<button class="gear" data-act="gear" aria-label="家長區（長按進入）" title="家長區（長按進入）">'+GEAR+'</button></header>';
+    '<button class="gear" data-act="gear" aria-label="家長區（按住約 1 秒進入）"><span>'+GEAR+'</span><span>家長區</span></button></header>';
+  if(gearHint)h+='<p class="note" role="status" style="margin-top:12px">按住右上角的「家長區」約 1 秒，就會打開。</p>';
   var dots='<div class="dots" role="img" aria-label="今天完成 '+doneN+' 項，共 '+SUBJECTS.length+' 項">';
   for(var i=0;i<SUBJECTS.length;i++)dots+='<span class="dot'+(i<doneN?' on':'')+'"></span>';
   dots+='<span class="txt">'+doneN+' / '+SUBJECTS.length+'</span></div>';
@@ -669,7 +712,13 @@ app.addEventListener('click',function(e){
   switch(act){
     case 'recstart': startRec(id);break;
     case 'recstop': stopRec();break;
-    case 'gear': if(e.detail===0)openParent('check');break;   // keyboard users open it directly
+    case 'gear':
+      if(e.detail===0){openParent('check')}   // keyboard users open it directly
+      else{   // a quick tap only shows how to open it
+        gearHint=true;render(true);clearTimeout(gearT);
+        gearT=setTimeout(function(){gearHint=false;if(view==='home')render(true)},4000);
+      }
+      break;
     case 'start': startSubject(id);break;
     case 'back-timer': view='timer';render();break;
     case 'pause': if(t){t.running=false;persist();render(true)}break;
@@ -788,6 +837,7 @@ if(DB.timer){
   view='timer';
 }
 loadClips();
+try{if('speechSynthesis' in window)speechSynthesis.getVoices()}catch(e){}
 render();
 })();
 </script>
