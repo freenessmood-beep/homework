@@ -382,11 +382,12 @@ function loadClips(){
 var EXTS=['m4a','mp3','webm','wav','ogg'];
 var MIME={m4a:'audio/mp4',mp3:'audio/mpeg',webm:'audio/webm',wav:'audio/wav',ogg:'audio/ogg'};
 function clipFor(id){return clips[id]||remote[id]||null}   // this device's own take wins over the shared one
+var BASES=['audio/',''];   // the audio/ folder first, then the same folder as this page
 function fetchRemote(id){
-  var i=0;
+  var i=0,total=BASES.length*EXTS.length;
   function next(){
-    if(i>=EXTS.length)return Promise.resolve(null);
-    var ext=EXTS[i++],url='audio/'+id+'.'+ext;
+    if(i>=total)return Promise.resolve(null);
+    var k=i++,ext=EXTS[k%EXTS.length],url=BASES[Math.floor(k/EXTS.length)]+id+'.'+ext;
     return fetch(url,{cache:'no-cache'}).then(function(r){
       if(!r.ok)return next();
       if((r.headers.get('content-type')||'').indexOf('text/html')===0)return next();
@@ -608,7 +609,7 @@ function settingsTab(){
     ?'按「● 錄音」直接用麥克風錄，最長 60 秒，第一次會詢問麥克風權限。也可以用「選檔案」加入手機錄好的音檔。錄音只存在這台裝置。'
     :'這裡無法直接錄音。請用手機錄好，再按「選檔案」加入；手機上按「用手機錄音」通常會直接開啟錄音程式。錄音只存在這台裝置。';
   h+='<div class="panel"><h2>錄音提醒</h2><p class="sm">'+intro+'</p>'+
-    '<p class="sm">想讓每台裝置聽到一樣的聲音：按「下載」存成檔案，放進網站旁邊的 audio 資料夾，檔名固定為 start、rest、back、done、all（副檔名 m4a、mp3、webm、wav、ogg 都可以）。重新整理後每台裝置都會使用。這台裝置自己錄的聲音優先。</p>';
+    '<p class="sm">想讓每台裝置聽到一樣的聲音：按「下載」存成檔案，放進網站的 audio 資料夾（或和 index.html 放在同一層），檔名固定為 start、rest、back、done、all（副檔名 m4a、mp3、webm、wav、ogg 都可以）。重新整理後每台裝置都會使用。這台裝置自己錄的聲音優先。</p>';
   if(!audioStore)h+='<p class="note">這個瀏覽器無法保存錄音，關掉頁面後需要重新加入。</p>';
   SLOTS.forEach(function(s){
     var c=clips[s.id];
